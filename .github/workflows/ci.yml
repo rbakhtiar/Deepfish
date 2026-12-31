@@ -13,5 +13,18 @@ jobs:
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build build --parallel 2
-      - name: Test
+      - name: Perft and correctness tests
         run: ctest --test-dir build --output-on-failure
+      - name: UCI protocol smoke test
+        shell: bash
+        run: |
+          { printf 'uci\nisready\nposition startpos\ngo depth 4\n'; sleep 2; printf 'quit\n'; } | ./build/deepfish | tee uci-output.txt
+          grep -q '^uciok$' uci-output.txt
+          grep -q '^readyok$' uci-output.txt
+          grep -q '^bestmove ' uci-output.txt
+      - name: Upload Linux engine
+        uses: actions/upload-artifact@v4
+        with:
+          name: deepfish-linux-x64
+          path: build/deepfish
+          if-no-files-found: error
