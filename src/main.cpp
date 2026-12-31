@@ -409,7 +409,6 @@ int evaluate(const Board& b) {
     int score = 0;
     std::array<std::array<int,8>,2> pawnFiles{};
     std::array<int,2> bishopCount{};
-    std::array<int,2> rookCount{};
     std::array<int,2> kingSquare{{-1,-1}};
 
     // Material, piece activity, pawn structure and piece placement.
@@ -435,7 +434,6 @@ int evaluate(const Board& b) {
             ++bishopCount[static_cast<std::size_t>(ci)];
         } else if (kind == 'r') {
             positional = rank * 3;
-            ++rookCount[static_cast<std::size_t>(ci)];
         } else if (kind == 'q') {
             positional = center * 3;
         } else if (kind == 'k') {
