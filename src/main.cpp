@@ -409,42 +409,117 @@ int evaluate(const Board& b) {
     int score = 0;
     std::array<std::array<int,8>,2> pawnFiles{};
     std::array<int,2> bishopCount{};
+    std::array<int,2> rookCount{};
+    std::array<int,2> kingSquare{{-1,-1}};
+
+    // Material, piece activity, pawn structure and piece placement.
     for (int sq = 0; sq < 128; ++sq) {
         if (!onBoard(sq)) { sq += 7; continue; }
         const char p = b.squares[static_cast<std::size_t>(sq)];
         if (p == '.') continue;
         const int color = pieceSide(p);
+        const int ci = color == WHITE ? 0 : 1;
         const char kind = static_cast<char>(std::tolower(static_cast<unsigned char>(p)));
         const int file = fileOf(sq);
         const int rank = color == WHITE ? 7 - (sq >> 4) : (sq >> 4);
         const int center = 7 - (std::abs(2*file-7) + std::abs(2*rank-7));
         int positional = 0;
+
         if (kind == 'p') {
-            positional = rank * 9 + center * 2;
-            ++pawnFiles[static_cast<std::size_t>(color == WHITE ? 0 : 1)][static_cast<std::size_t>(file)];
-        } else if (kind == 'n') positional = center * 7 - (rank == 0 ? 8 : 0);
-        else if (kind == 'b') {
-            positional = center * 4;
-            ++bishopCount[static_cast<std::size_t>(color == WHITE ? 0 : 1)];
-        } else if (kind == 'r') positional = rank * 2;
-        else if (kind == 'q') positional = center * 2;
-        else if (kind == 'k') positional = b.halfmove < 35 ? -center * 5 : center * 5;
+            positional = rank * 10 + center * 3;
+            ++pawnFiles[static_cast<std::size_t>(ci)][static_cast<std::size_t>(file)];
+        } else if (kind == 'n') {
+            positional = center * 9 - (rank == 0 ? 12 : 0);
+        } else if (kind == 'b') {
+            positional = center * 5 + rank * 2;
+            ++bishopCount[static_cast<std::size_t>(ci)];
+        } else if (kind == 'r') {
+            positional = rank * 3;
+            ++rookCount[static_cast<std::size_t>(ci)];
+        } else if (kind == 'q') {
+            positional = center * 3;
+        } else if (kind == 'k') {
+            kingSquare[static_cast<std::size_t>(ci)] = sq;
+            // Keep the king sheltered in the opening, activate it in endings.
+            positional = b.halfmove < 40 ? -center * 7 : center * 8;
+        }
         score += color * (pieceValue(p) + positional);
     }
-    if (bishopCount[0] >= 2) score += 28;
-    if (bishopCount[1] >= 2) score -= 28;
-    for (int c = 0; c < 2; ++c) {
-        const int color = c == 0 ? WHITE : BLACK;
+
+    if (bishopCount[0] >= 2) score += 32;
+    if (bishopCount[1] >= 2) score -= 32;
+
+    // Pawn structure: doubled/isolated pawns and passed-pawn races.
+    for (int ci = 0; ci < 2; ++ci) {
+        const int color = ci == 0 ? WHITE : BLACK;
         for (int f = 0; f < 8; ++f) {
-            const int count = pawnFiles[static_cast<std::size_t>(c)][static_cast<std::size_t>(f)];
-            if (count > 1) score -= color * 14 * (count - 1);
+            const int count = pawnFiles[static_cast<std::size_t>(ci)][static_cast<std::size_t>(f)];
+            if (count > 1) score -= color * 15 * (count - 1);
             if (count > 0) {
-                const bool left = f > 0 && pawnFiles[static_cast<std::size_t>(c)][static_cast<std::size_t>(f-1)] > 0;
-                const bool right = f < 7 && pawnFiles[static_cast<std::size_t>(c)][static_cast<std::size_t>(f+1)] > 0;
-                if (!left && !right) score -= color * 11 * count;
+                const bool left = f > 0 && pawnFiles[static_cast<std::size_t>(ci)][static_cast<std::size_t>(f-1)] > 0;
+                const bool right = f < 7 && pawnFiles[static_cast<std::size_t>(ci)][static_cast<std::size_t>(f+1)] > 0;
+                if (!left && !right) score -= color * 12 * count;
+            }
+        }
+
+        for (int sq = 0; sq < 128; ++sq) {
+            if (!onBoard(sq)) { sq += 7; continue; }
+            const char p = b.squares[static_cast<std::size_t>(sq)];
+            if (p == '.' || pieceSide(p) != color ||
+                std::tolower(static_cast<unsigned char>(p)) != 'p') continue;
+            const int f = fileOf(sq);
+            const int r = rankOf(sq);
+            bool passed = true;
+            for (int enemySq = 0; enemySq < 128 && passed; ++enemySq) {
+                if (!onBoard(enemySq)) { enemySq += 7; continue; }
+                const char enemy = b.squares[static_cast<std::size_t>(enemySq)];
+                if (enemy == '.' || pieceSide(enemy) != -color ||
+                    std::tolower(static_cast<unsigned char>(enemy)) != 'p') continue;
+                const int ef = fileOf(enemySq);
+                const int er = rankOf(enemySq);
+                if (std::abs(ef-f) <= 1 && (color == WHITE ? er < r : er > r))
+                    passed = false;
+            }
+            if (passed) {
+                const int advance = color == WHITE ? 7-r : r;
+                constexpr std::array<int,8> bonus = {0,4,10,20,36,60,95,0};
+                score += color * bonus[static_cast<std::size_t>(std::clamp(advance,0,7))];
             }
         }
     }
+
+    // Rooks benefit from open and semi-open files.
+    for (int sq = 0; sq < 128; ++sq) {
+        if (!onBoard(sq)) { sq += 7; continue; }
+        const char p = b.squares[static_cast<std::size_t>(sq)];
+        if (p == '.' || std::tolower(static_cast<unsigned char>(p)) != 'r') continue;
+        const int color = pieceSide(p);
+        const int f = fileOf(sq);
+        const int own = pawnFiles[static_cast<std::size_t>(color == WHITE ? 0 : 1)][static_cast<std::size_t>(f)];
+        const int enemy = pawnFiles[static_cast<std::size_t>(color == WHITE ? 1 : 0)][static_cast<std::size_t>(f)];
+        if (own == 0 && enemy == 0) score += color * 22;
+        else if (own == 0) score += color * 12;
+        const int seventhRank = color == WHITE ? 1 : 6;
+        if (rankOf(sq) == seventhRank) score += color * 18;
+    }
+
+    // A small king-shield bonus discourages exposing the king too early.
+    if (b.halfmove < 40) {
+        for (int ci = 0; ci < 2; ++ci) {
+            const int king = kingSquare[static_cast<std::size_t>(ci)];
+            if (king < 0) continue;
+            const int color = ci == 0 ? WHITE : BLACK;
+            const int forward = color == WHITE ? -16 : 16;
+            for (int df = -1; df <= 1; ++df) {
+                const int sq = king + forward + df;
+                if (onBoard(sq) && b.squares[static_cast<std::size_t>(sq)] ==
+                    (color == WHITE ? 'P' : 'p')) score += color * 9;
+            }
+        }
+    }
+
+    // Tempo helps the side to move choose active continuations.
+    score += b.side * 8;
     return b.side * score;
 }
 
